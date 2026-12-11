@@ -106,7 +106,3 @@ sudo npm install -g pm2
 pm2 start npm --name stock -- start
 pm2 save && pm2 startup   # run the command it prints
 ```
-
-### 5. Cost control
-Stop the EC2 and RDS instances when not working on the project, and delete them (plus any
-snapshots) after the final demo is graded. With CloudFormation, deleting the stack removes everything.
