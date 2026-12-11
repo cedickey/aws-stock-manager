@@ -1,0 +1,132 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Cloud Inventory Tracker - Next.js app on Amazon EC2 backed by Amazon RDS for MySQL.
+  Creates two security groups, an RDS MySQL instance and an EC2 instance that clones,
+  builds and starts the app. The stack finishes only after the app is serving on port 3000.
+
+Parameters:
+  DBUsername:
+    Type: String
+    Default: admin
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9]{0,15}'
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 41
+    # Letters and digits only, so it can go straight into the DATABASE_URL.
+    AllowedPattern: '[a-zA-Z0-9]+'
+  SSHCidr:
+    Type: String
+    Default: 0.0.0.0/32
+    Description: CIDR allowed to SSH to the web server (e.g. 1.2.3.4/32). Default allows nobody.
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Optional existing EC2 key pair for SSH access.
+  RepoUrl:
+    Type: String
+    Default: https://github.com/cedickey/aws-stock-manager.git
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  HasKey: !Not [!Equals [!Ref KeyName, '']]
+
+Resources:
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Stock manager web server - app port 3000 public, SSH restricted
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SSHCidr }
+      Tags: [{ Key: Name, Value: stock-web-sg }]
+
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Stock manager database - MySQL only from the web server
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !GetAtt WebSecurityGroup.GroupId
+      Tags: [{ Key: Name, Value: stock-db-sg }]
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub '${AWS::StackName}-db'
+      Engine: mysql
+      DBInstanceClass: db.t3.micro
+      AllocatedStorage: '20'
+      StorageType: gp2
+      DBName: inventory
+      MasterUsername: !Ref DBUsername
+      MasterUserPassword: !Ref DBPassword
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 0
+      VPCSecurityGroups: [!GetAtt DBSecurityGroup.GroupId]
+
+  WebServer:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal: { Count: 1, Timeout: PT30M }
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !If [HasKey, !Ref KeyName, !Ref AWS::NoValue]
+      SecurityGroupIds: [!GetAtt WebSecurityGroup.GroupId]
+      Tags: [{ Key: Name, Value: stock-manager-web }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          exec > /var/log/stock-setup.log 2>&1
+          export HOME=/root
+          signal() { /opt/aws/bin/cfn-signal -e "$1" --stack ${AWS::StackName} --resource WebServer --region ${AWS::Region}; }
+          dnf install -y nodejs git aws-cfn-bootstrap
+          trap 'signal 1' ERR
+
+          # t3.micro has 1 GB RAM; next build needs swap
+          dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
+
+          git clone ${RepoUrl} /opt/stock && cd /opt/stock
+          cat > .env <<EOF
+          DATABASE_URL="mysql://${DBUsername}:${DBPassword}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/inventory"
+          NEXT_PUBLIC_LOW_STOCK_THRESHOLD=5
+          AWS_REGION=${AWS::Region}
+          EOF
+          chmod 600 .env
+          npm ci
+          npx prisma db push --skip-generate
+          npx prisma generate
+          npm run build
+
+          npm install -g pm2
+          pm2 start npm --name stock -- start
+          pm2 save
+          pm2 startup systemd -u root --hp /root
+
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/api/health && break; sleep 2; done
+          signal 0
+
+Outputs:
+  AppUrl:
+    Description: Open this in a browser
+    Value: !Sub 'http://${WebServer.PublicIp}:3000'
+  HealthUrl:
+    Value: !Sub 'http://${WebServer.PublicIp}:3000/api/health'
+  WebServerInstanceId:
+    Value: !Ref WebServer
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address

@@ -25,6 +25,53 @@ const postJson = (url: string, body: any) => fetch(url, {
   body: JSON.stringify(body)
 });
 
+type Health = {
+  ec2: { running: boolean, instanceId: string | null, instanceType: string | null,
+         availabilityZone: string | null, publicIp: string | null },
+  database: { connected: boolean, engine: string, host: string, isRds: boolean,
+              latencyMs?: number, productCount?: number },
+  region: string | null,
+  checkedAt: string,
+};
+
+// Shows which AWS resources are serving the app, using /api/health.
+function AwsStatus() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const refresh = () => fetch('/api/health').then(r => r.json()).then(setHealth).catch(() => setHealth(null));
+  useEffect(() => { refresh(); }, []);
+
+  const ok = (good: boolean, label: string) => <Tag color={good ? 'green' : 'red'}>{label}</Tag>;
+  const {ec2, database} = health ?? {} as Partial<Health>;
+
+  return <Card title="AWS deployment status" size="small" style={{ marginTop: 16 }}
+               extra={<a onClick={refresh}>Refresh</a>}>
+    {!health ? 'Checking…' : <Row gutter={16}>
+      <Col xs={24} md={12}>
+        <Typography.Text strong>Amazon EC2 (web/app server) </Typography.Text>
+        {ok(!!ec2?.running, ec2?.running ? 'Running on EC2' : 'Not on EC2 (local)')}
+        {ec2?.running && <ul style={{ margin: '8px 0' }}>
+          <li>Instance: {ec2.instanceId} ({ec2.instanceType})</li>
+          <li>Availability zone: {ec2.availabilityZone}</li>
+          <li>Public IP: {ec2.publicIp ?? 'n/a'}</li>
+        </ul>}
+      </Col>
+      <Col xs={24} md={12}>
+        <Typography.Text strong>Amazon RDS (database) </Typography.Text>
+        {ok(!!database?.connected, database?.connected ? 'Connected' : 'Unreachable')}
+        {database?.isRds ? <Tag color="blue">RDS {database.engine}</Tag> : <Tag>{database?.engine}</Tag>}
+        <ul style={{ margin: '8px 0' }}>
+          <li>Endpoint: {database?.host}</li>
+          {database?.connected && <li>Query round trip: {database.latencyMs} ms
+            ({database.productCount} product rows)</li>}
+        </ul>
+      </Col>
+      <Col span={24}><Typography.Text type="secondary">
+        Region {health.region ?? 'n/a'} · checked {new Date(health.checkedAt).toLocaleTimeString()}
+      </Typography.Text></Col>
+    </Row>}
+  </Card>;
+}
+
 export default function Home() {
   const [products, setProducts] = useState<Product[] | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
@@ -238,6 +285,8 @@ export default function Home() {
       </Modal>
 
       <Table rowKey="id" columns={columns} dataSource={visible} />
+
+      <AwsStatus />
     </div>
   </>;
 }
