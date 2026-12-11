@@ -8,6 +8,7 @@ the course demo project (https://github.com/UNOCourseDemo/Demo).
 
 - Inventory table with sorting and search (SKU, name, category, location)
 - Add, edit and delete products (full CRUD against the database)
+- Quick stock adjustment (-1 / +1 / +10) per row, applied as one atomic `UPDATE` that never lets stock go below zero
 - Low-stock / out-of-stock tags (threshold set by `NEXT_PUBLIC_LOW_STOCK_THRESHOLD`)
 - Summary cards: product count, units in stock, total inventory value, low-stock count
 - "Fill form" button that generates fake product data for testing and demos
@@ -35,6 +36,7 @@ Browser ──HTTP :3000──▶ EC2 (Next.js app + API routes, Prisma) ──M
 | `pages/api/create_product.ts` | `POST` create a product |
 | `pages/api/update_product.ts` | `POST` update a product by `id` |
 | `pages/api/delete_product.ts` | `POST` delete a product by `id` |
+| `pages/api/adjust_stock.ts` | `POST` receive/ship stock: `{ id, delta }` |
 | `pages/api/health.ts` | `GET` EC2 instance identity + RDS connectivity check |
 | `infra/stack.yaml` | CloudFormation template for the whole deployment |
 | `model/db.ts` | Shared Prisma client |

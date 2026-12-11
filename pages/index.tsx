@@ -116,6 +116,17 @@ export default function Home() {
     }).catch(res=>{message.error(String(res))})
   };
 
+  const onAdjust = async (product: Product, delta: number) => {
+    postJson('/api/adjust_stock', {id: product.id, delta}).then(async response => {
+      const body = await response.json();
+      if (response.status === 200) {
+        const updated: Product = body;
+        message.success(`${delta > 0 ? 'Received' : 'Shipped'} ${Math.abs(delta)} × ${updated.name} (now ${updated.quantity})`);
+        setProducts(prev => (prev ?? []).map(p => p.id === updated.id ? updated : p));
+      } else message.error(body?.error ?? `Failed to adjust ${product.name}`);
+    }).catch(res=>{message.error(String(res))})
+  };
+
   const showAddModal = () => {
     setEditing(null);
     form.resetFields();
@@ -174,6 +185,18 @@ export default function Home() {
       render: (qty: number) => qty === 0
           ? <Tag color="red">Out of stock</Tag>
           : qty <= LOW_STOCK ? <Tag color="orange">{qty} (low)</Tag> : qty,
+    },
+    {
+      title: 'Adjust stock',
+      key: 'adjust',
+      render: (_, record) => (
+          <Space size={4}>
+            <Button size="small" disabled={record.quantity === 0} title="Ship 1"
+                    onClick={()=>onAdjust(record, -1)}>−1</Button>
+            <Button size="small" title="Receive 1" onClick={()=>onAdjust(record, 1)}>+1</Button>
+            <Button size="small" title="Receive 10" onClick={()=>onAdjust(record, 10)}>+10</Button>
+          </Space>
+      ),
     },
     {
       title: 'Price',
